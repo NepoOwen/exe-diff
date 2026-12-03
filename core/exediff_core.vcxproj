@@ -46,6 +46,8 @@
     <ClCompile Include="..\src\func\seeds.cpp" />
     <ClCompile Include="..\src\disasm\decode.cpp" />
     <ClCompile Include="..\src\pe\image.cpp" />
+    <ClCompile Include="..\src\raw\compare.cpp" />
+    <ClCompile Include="..\src\raw\report.cpp" />
     <ClCompile Include="..\external\zydis\Zydis.c">
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <CompileAs>CompileAsC</CompileAs>
@@ -75,6 +77,8 @@
     <ClInclude Include="..\src\disasm\decode.hpp" />
     <ClInclude Include="..\src\util\hash.hpp" />
     <ClInclude Include="..\src\pe\image.hpp" />
+    <ClInclude Include="..\src\raw\compare.hpp" />
+    <ClInclude Include="..\src\raw\report.hpp" />
     <ClInclude Include="..\external\zydis\Zydis.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

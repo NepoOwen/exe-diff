@@ -43,6 +43,9 @@
     <Filter Include="src\pe">
       <UniqueIdentifier>{6A6354D7-4C6D-4554-A506-94D3D2640AC2}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\raw">
+      <UniqueIdentifier>{A0E1B2C3-0001-4000-8000-000000000006}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src">
       <UniqueIdentifier>{798EE625-B054-4B26-838E-E4C38B4300C6}</UniqueIdentifier>
     </Filter>
@@ -114,6 +117,12 @@
     <ClCompile Include="..\src\pe\image.cpp">
       <Filter>src\pe</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\raw\compare.cpp">
+      <Filter>src\raw</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\raw\report.cpp">
+      <Filter>src\raw</Filter>
+    </ClCompile>
     <ClCompile Include="..\external\zydis\Zydis.c">
       <Filter>external\zydis</Filter>
     </ClCompile>
@@ -184,6 +193,12 @@
     </ClInclude>
     <ClInclude Include="..\src\pe\image.hpp">
       <Filter>src\pe</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\raw\compare.hpp">
+      <Filter>src\raw</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\raw\report.hpp">
+      <Filter>src\raw</Filter>
     </ClInclude>
     <ClInclude Include="..\external\zydis\Zydis.h">
       <Filter>external\zydis</Filter>
