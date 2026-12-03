@@ -40,5 +40,11 @@ namespace pe {
 		bool string_at(uint32_t rva, std::string& out) const;
 	};
 
+	enum class LoadStatus : uint8_t { Ok, NotPe, Error };
+	LoadStatus load_status(const wchar_t* path, Image& out, std::string& err);
 	bool load(const wchar_t* path, Image& out, std::string& err);
+
+	// True when the bytes start with MZ and hold a PE header, so it is worth
+	// parsing them as an image rather than diffing them as raw bytes.
+	bool looks_like_pe(const std::vector<uint8_t>& file);
 }

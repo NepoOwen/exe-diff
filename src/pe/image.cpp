@@ -214,27 +214,37 @@ namespace pe {
 		return false;
 	}
 
-	bool load(const wchar_t* path, Image& img, std::string& err) {
+	bool looks_like_pe(const std::vector<uint8_t>& file) {
+		if (file.size() < 0x40 || file[0] != 'M' || file[1] != 'Z') return false;
+		uint32_t pe_off;
+		std::memcpy(&pe_off, file.data() + 0x3c, 4);
+		if (pe_off > file.size() || file.size() - pe_off < 4) return false;
+		uint32_t sig;
+		std::memcpy(&sig, file.data() + pe_off, 4);
+		return sig == 0x00004550;
+	}
+
+	LoadStatus load_status(const wchar_t* path, Image& img, std::string& err) {
 		img = Image{};
-		if (!read_file(path, img.file, err)) return false;
+		if (!read_file(path, img.file, err)) return LoadStatus::Error;
 		Reader r{ img.file };
-		if (!r.ok(0, 0x40) || img.file[0] != 'M' || img.file[1] != 'Z') { err = "not a PE file (no MZ header)"; return false; }
+		if (!r.ok(0, 0x40) || img.file[0] != 'M' || img.file[1] != 'Z') { err = "not a PE file (no MZ header)"; return LoadStatus::NotPe; }
 		uint32_t pe_off = r.u32(0x3c);
-		if (!r.ok(pe_off, 24) || r.u32(pe_off) != 0x00004550) { err = "not a PE file (PE header out of range or missing)"; return false; }
+		if (!looks_like_pe(img.file) || !r.ok(pe_off, 24)) { err = "not a PE file (PE header out of range or missing)"; return LoadStatus::NotPe; }
 		uint16_t machine = r.u16(pe_off + 4);
 		if (machine != 0x8664 && machine != 0x014c) {
 			char msg[64];
 			std::snprintf(msg, sizeof msg, "not an x86 or x64 PE (machine 0x%04X)", machine);
 			err = msg;
-			return false;
+			return LoadStatus::Error;
 		}
 		const bool x86 = machine == 0x014c;
 		img.arch = x86 ? Arch::X86 : Arch::X64;
 		uint16_t nsec = r.u16(pe_off + 6), opt_size = r.u16(pe_off + 20), characteristics = r.u16(pe_off + 22);
 		uint64_t opt = pe_off + 24;
 		const uint32_t fixed_size = x86 ? 96 : 112;	// optional header up to the data directories
-		if (opt_size < fixed_size || !r.ok(opt, opt_size)) { err = "optional header is truncated"; return false; }
-		if (r.u16(opt) != (x86 ? 0x10b : 0x20b)) { err = "PE header is inconsistent: machine and optional-header magic disagree"; return false; }
+		if (opt_size < fixed_size || !r.ok(opt, opt_size)) { err = "optional header is truncated"; return LoadStatus::Error; }
+		if (r.u16(opt) != (x86 ? 0x10b : 0x20b)) { err = "PE header is inconsistent: machine and optional-header magic disagree"; return LoadStatus::Error; }
 		img.image_base = x86 ? r.u32(opt + 28) : r.u64(opt + 24);
 		img.size_of_image = r.u32(opt + 56);
 		img.entry_rva = r.u32(opt + 16);
@@ -244,21 +254,21 @@ namespace pe {
 			if (i < ndirs) { rva = r.u32(opt + fixed_size + i * 8); size = r.u32(opt + fixed_size + 4 + i * 8); }
 		};
 		uint64_t sec = opt + opt_size;
-		if (!r.ok(sec, static_cast<uint64_t>(nsec) * 40)) { err = "section table out of range"; return false; }
+		if (!r.ok(sec, static_cast<uint64_t>(nsec) * 40)) { err = "section table out of range"; return LoadStatus::Error; }
 		for (uint16_t i = 0; i < nsec; ++i) {
 			uint64_t o = sec + i * 40ull;
 			Section s{};
 			std::memcpy(s.name, img.file.data() + o, 8);
 			s.vsize = r.u32(o + 8); s.rva = r.u32(o + 12); s.raw_size = r.u32(o + 16); s.raw_off = r.u32(o + 20); s.flags = r.u32(o + 36);
-			if (s.raw_size && !r.ok(s.raw_off, 0)) { err = std::string("section ") + s.name + " starts past the end of the file"; return false; }
+			if (s.raw_size && !r.ok(s.raw_off, 0)) { err = std::string("section ") + s.name + " starts past the end of the file"; return LoadStatus::Error; }
 			if (s.raw_size && !r.ok(s.raw_off, s.raw_size)) s.raw_size = static_cast<uint32_t>(img.file.size() - s.raw_off);
 			img.sections.push_back(s);
 		}
-		if (!img.text()) { err = "no executable section"; return false; }
+		if (!img.text()) { err = "no executable section"; return LoadStatus::Error; }
 		uint32_t rva, size;
 		if (!x86) {
 			dir(3, rva, size);
-			if (!parse_pdata(img, rva, size, err)) return false;
+			if (!parse_pdata(img, rva, size, err)) return LoadStatus::Error;
 		}
 		dir(5, rva, size);
 		parse_relocs(img, rva, size);
@@ -268,6 +278,10 @@ namespace pe {
 		dir(0, rva, size);
 		parse_exports(img, rva, size);
 		img.content_hash = util::hash_bytes(img.file.data(), img.file.size());
-		return true;
+		return LoadStatus::Ok;
+	}
+
+	bool load(const wchar_t* path, Image& img, std::string& err) {
+		return load_status(path, img, err) == LoadStatus::Ok;
 	}
 }
