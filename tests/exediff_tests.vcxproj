@@ -44,6 +44,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="test_pe.cpp" />
     <ClCompile Include="test_zydis.cpp" />
+    <ClCompile Include="test_raw.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pe_builder.hpp" />
