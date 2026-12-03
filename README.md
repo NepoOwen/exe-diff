@@ -4,6 +4,8 @@ Compares two builds of a Windows executable or DLL and reports which functions w
 
 It was written to follow `Trove_x64.exe` between game updates. It works on x64 PE files (functions come from `.pdata`) and on 32-bit (x86) exes and DLLs (functions are found by analysis, see [docs/x86.md](docs/x86.md)). One `exediff.exe` does both: it reads the architecture from the files. Both files of a pair must have the same architecture.
 
+When neither file is a PE image (a data file, an archive, a container), exediff does not stop with "not a PE file": it compares the bytes in 4096-byte blocks instead. That mode has no functions and no decompiled C, see [Files that are not PE files](#files-that-are-not-pe-files).
+
 `exediff.exe` is the only file you run. It does the reading, matching and diffing itself, and drives IDA Pro in the background to decompile just the functions that changed.
 
 ## What you get
@@ -17,6 +19,8 @@ For `exediff.exe old.exe new.exe`, in the `out` folder next to `exediff.exe`:
 | `pair.txt` | The two exes, their md5 and their IDA work folders, for `port-ida-database`. |
 | `agent.md` | A short summary for an AI assistant, with line ranges into the file below. |
 | `report-do-not-read-in-full.md` | The full report as Markdown (large). |
+
+For files that are not PE images the same five files are written, describing changed, added and removed 4096-byte regions instead of functions.
 
 ## How it works
 
@@ -69,10 +73,22 @@ ida_dir = C:\Program Files\IDA Professional 9.2
 | `hexx64.dll` (the Hex-Rays decompiler) is not in the IDA folder, or IDA has no licence for it | Warns, and the report has signatures and assembly but no C. |
 | IDA starts but fails | Names the exe, shows the last lines of IDA's log, still writes the report, and exits with `2`. |
 | Old is x64 and new is x86 (or the reverse) | Stops before comparing: `old is x64 but new is x86: both files must have the same architecture`, exit code 1. |
+| One file is a PE and the other is not | Stops before comparing and names the file that is not a PE: both files must be PE files or both must be raw binaries, exit code 1. |
 
 Press Ctrl+C to stop; the IDA process started by exediff is stopped with it.
 
 The `update-signatures` script in `scripts\` works on x64 reports only.
+
+## Files that are not PE files
+
+When neither input is a PE image, exediff does not fail: it compares the two files byte by byte in 4096-byte blocks and writes the usual `out` folder.
+
+- A `changed` region is a run of blocks that differ. `added` and `removed` regions are whole blocks that only one of the files has.
+- A run of blocks that moved by a whole-block distance is recognised as an insertion or deletion, so the rest of the file is still compared instead of counting as changed. Only shifts that are a multiple of 4096 bytes resynchronise; any other shift makes every later block differ.
+- The report has no functions, signatures, decompiled C or assembly, and IDA is not run. `pair.txt` has empty work folders.
+- `map.csv` lists every changed, added and removed region with its offset, size and differing byte count.
+
+This is a byte-level view. It is useful for data files, but compressed or encrypted content will show almost every byte as different, which tells you little about what actually changed.
 
 ## Porting your IDA database
 
@@ -101,6 +117,7 @@ The build copies `ida` and `scripts` next to `exediff.exe`, so `build\` holds ev
 | Folder | |
 |---|---|
 | `src/pe` | PE loading: sections, `.pdata`, `.reloc` |
+| `src/raw` | Byte-level comparison in 4096-byte blocks for inputs that are not PE files |
 | `src/disasm` | Zydis decoding and operand masking |
 | `src/func` | Functions from `.pdata` (x64) or found by analysis (x86, `seeds`), masked hashes |
 | `src/match` | Exact pairing, refinement, caller propagation, similarity pairing |
