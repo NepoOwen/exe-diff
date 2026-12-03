@@ -7,6 +7,8 @@
 #include "src/ida/step.hpp"
 #include "src/match/match.hpp"
 #include "src/pe/image.hpp"
+#include "src/raw/compare.hpp"
+#include "src/raw/report.hpp"
 #include "src/report/html.hpp"
 #include "src/report/markdown.hpp"
 #include "src/report/notes.hpp"
@@ -32,7 +34,8 @@ namespace {
 
 	struct Summary {
 		size_t old_funcs = 0, new_funcs = 0, same = 0, changed = 0, calls = 0, added = 0, removed = 0;
-		bool too_different = false, no_decompiled = false;
+		bool too_different = false, no_decompiled = false, raw = false;
+		uint64_t raw_bytes_changed = 0, raw_old_size = 0, raw_new_size = 0;
 		std::vector<std::wstring> sides;
 		std::string report, agent;
 	};
@@ -132,6 +135,29 @@ namespace {
 	}
 }
 
+static bool compare_raw(const Args& args, const std::vector<uint8_t>& old_bytes, const std::vector<uint8_t>& new_bytes,
+	Summary& sum, std::string& err_out) {
+	auto r = raw::compare(old_bytes, new_bytes);
+	std::error_code ec;
+	std::filesystem::create_directories(args.out, ec);
+	if (ec) return failed(err_out, "cannot create " + util::narrow(args.out) + ": " + ec.message());
+	auto out = std::filesystem::path(args.out);
+	std::string err;
+	if (!raw::write_reports(out.c_str(), old_bytes, new_bytes, r, args.old_path, args.new_path, err)) return failed(err_out, err);
+	sum = {};
+	sum.raw = true;
+	sum.raw_bytes_changed = r.bytes_changed;
+	sum.raw_old_size = r.old_size;
+	sum.raw_new_size = r.new_size;
+	sum.same = r.count(raw::Op::Same);
+	sum.changed = r.count(raw::Op::Changed);
+	sum.added = r.count(raw::Op::Added);
+	sum.removed = r.count(raw::Op::Removed);
+	sum.report = shown(out / L"report.html");
+	sum.agent = shown(out / report::kAgentMarkdown);
+	return true;
+}
+
 static bool compare(const Args& args, Summary& sum, std::string& err_out) {
 	report::Data data{};
 	data.old_path = util::narrow(args.old_path);
@@ -140,8 +166,18 @@ static bool compare(const Args& args, Summary& sum, std::string& err_out) {
 
 	pe::Image ia, ib;
 	std::string err;
-	if (!pe::load(args.old_path.c_str(), ia, err)) return failed(err_out, data.old_path + ": " + err);
-	if (!pe::load(args.new_path.c_str(), ib, err)) return failed(err_out, data.new_path + ": " + err);
+	auto st_old = pe::load_status(args.old_path.c_str(), ia, err);
+	std::string err_old = err;
+	auto st_new = pe::load_status(args.new_path.c_str(), ib, err);
+	std::string err_new = err;
+	if (st_old != pe::LoadStatus::Ok || st_new != pe::LoadStatus::Ok) {
+		if (st_old == pe::LoadStatus::Error) return failed(err_out, data.old_path + ": " + err_old);
+		if (st_new == pe::LoadStatus::Error) return failed(err_out, data.new_path + ": " + err_new);
+		if (st_old == pe::LoadStatus::NotPe && st_new == pe::LoadStatus::NotPe) return compare_raw(args, ia.file, ib.file, sum, err_out);
+		const bool old_raw = st_old == pe::LoadStatus::NotPe;
+		return failed(err_out, (old_raw ? data.old_path : data.new_path) + " is not a PE file, but " +
+			(old_raw ? data.new_path : data.old_path) + " is: both files must be PE files, or both must be raw binaries");
+	}
 	if (ia.arch != ib.arch)
 		return failed(err_out, std::string("old is ") + pe::arch_name(ia.arch) + " but new is " + pe::arch_name(ib.arch) + ": both files must have the same architecture");
 	data.arch = pe::arch_name(ia.arch);
@@ -255,11 +291,14 @@ static bool compare(const Args& args, Summary& sum, std::string& err_out) {
 
 namespace {
 	constexpr const char* kUsage =
-		"usage: exediff <old.exe> <new.exe> [options]\n"
+		"usage: exediff <old> <new> [options]\n"
 		"  --out <dir>   where the report goes (default: out next to exediff.exe)\n"
 		"  --work <dir>  where the IDA files go (default: work next to exediff.exe)\n"
 		"  --ida <dir>   the IDA Pro install folder, overrides ida_dir in exediff.ini\n"
-		"  --no-ida      skip IDA: the report has assembly only\n";
+		"  --no-ida      skip IDA: the report has assembly only\n"
+		"\n"
+		"When the inputs are not PE files they are compared byte by byte in 4096-byte\n"
+		"blocks, and the report says so: there are no functions, C or assembly then.\n";
 
 	std::string leaf(const std::wstring& path) {
 		return util::narrow(std::filesystem::path(path).filename().wstring());
@@ -328,12 +367,27 @@ int wmain(int argc, wchar_t** argv) {
 	std::string err;
 	if (!resolve_ida(args, cfg, home, plan, err)) return fatal(err);
 
-	console::step(1, 3, "Comparing the two exes");
+	console::step(1, 3, "Comparing the two files");
 	auto t = std::chrono::steady_clock::now();
 	auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
 	Summary sum;
 	if (!compare(args, sum, err)) return fatal(err);
 	console::good("done in " + console::elapsed(since()));
+	if (sum.raw) {
+		console::info(std::to_string(sum.changed) + " changed, " + std::to_string(sum.added) + " added, " + std::to_string(sum.removed) +
+			" removed regions (" + std::to_string(sum.same) + " identical)");
+		console::info(std::to_string(sum.raw_bytes_changed) + " of " +
+			std::to_string(sum.raw_old_size > sum.raw_new_size ? sum.raw_old_size : sum.raw_new_size) +
+			" bytes changed: these are not PE files, so this is a byte-level diff");
+		console::step(2, 3, "Decompiling the changed functions with IDA");
+		console::info("skipped (not PE files): the report has no C or assembly");
+		console::step(3, 3, "Writing the report");
+		console::info("already written");
+		std::printf("\nFinished in %s.\n", console::elapsed(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()).c_str());
+		std::printf("  report     %s\n", sum.report.c_str());
+		std::printf("  for an AI  %s  (start here, it points into report-do-not-read-in-full.md)\n", sum.agent.c_str());
+		return 0;
+	}
 	console::info(std::to_string(sum.changed) + " changed, " + std::to_string(sum.calls) + " calls changed, " + std::to_string(sum.added) + " added, " + std::to_string(sum.removed) + " removed (" + std::to_string(sum.same) + " identical)");
 	if (sum.too_different) console::warn("warning: the inputs are too different to pair fully");
 
